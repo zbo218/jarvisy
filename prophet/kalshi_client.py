@@ -2,6 +2,7 @@
 
 import os
 import time
+import asyncio
 import base64
 import logging
 from datetime import datetime, timezone
@@ -23,15 +24,20 @@ class KalshiClient:
 
     def __init__(self):
         self.api_key_id = os.environ["KALSHI_API_KEY_ID"]
-        key_path = os.environ["KALSHI_PRIVATE_KEY_PATH"]
-        self.private_key = self._load_private_key(key_path)
+        self.private_key = self._load_private_key()
         self.paper_trade = os.getenv("PAPER_TRADE", "true").lower() == "true"
         self.base_url = DEMO_URL if self.paper_trade else BASE_URL
         self._session: Optional[aiohttp.ClientSession] = None
 
-    def _load_private_key(self, path: str):
-        """Load RSA private key from PEM file."""
-        key_data = Path(path).read_bytes()
+    def _load_private_key(self):
+        """Load RSA private key from file path or env var."""
+        # Try env var first (for Railway/cloud deployment)
+        key_content = os.getenv("KALSHI_PRIVATE_KEY_CONTENT")
+        if key_content:
+            key_data = key_content.encode()
+        else:
+            key_path = os.environ["KALSHI_PRIVATE_KEY_PATH"]
+            key_data = Path(key_path).read_bytes()
         return serialization.load_pem_private_key(key_data, password=None)
 
     def _sign_request(self, method: str, path: str, timestamp_ms: int) -> str:
@@ -67,18 +73,29 @@ class KalshiClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
-    async def _request(self, method: str, path: str, **kwargs) -> dict:
+    async def _request(self, method: str, path: str, _retries: int = 0, **kwargs) -> dict:
         """Make authenticated request to Kalshi API."""
         url = f"{self.base_url}{path}"
-        headers = self._auth_headers(method.upper(), path)
+        # Kalshi requires the full URL path (including /trade-api/v2) in the signature
+        full_path = f"/trade-api/v2{path}"
+        headers = self._auth_headers(method.upper(), full_path)
         session = await self._get_session()
+
+        # Rate limit: pause between requests
+        await asyncio.sleep(0.5)
 
         async with session.request(method, url, headers=headers, **kwargs) as resp:
             if resp.status == 429:
-                retry_after = int(resp.headers.get("Retry-After", "5"))
-                logger.warning(f"Rate limited. Waiting {retry_after}s")
+                if _retries >= 5:
+                    logger.error("Rate limited too many times, giving up on this request")
+                    return {}
+                retry_after = int(resp.headers.get("Retry-After", "10"))
+                logger.warning(f"Rate limited. Waiting {retry_after}s (retry {_retries + 1}/5)")
                 await asyncio.sleep(retry_after)
-                return await self._request(method, path, **kwargs)
+                return await self._request(method, path, _retries=_retries + 1, **kwargs)
+            if resp.status == 401:
+                body = await resp.text()
+                logger.error(f"Auth failed for {method} {path}: {body}")
             resp.raise_for_status()
             return await resp.json()
 
@@ -169,6 +186,3 @@ class KalshiClient:
         if ticker:
             params["ticker"] = ticker
         return await self._request("GET", "/portfolio/fills", params=params)
-
-
-import asyncio  # noqa: E402 - needed for rate limit retry

@@ -14,6 +14,7 @@ logger = logging.getLogger("prophet.risk")
 KELLY_FRACTION = 0.25  # Quarter Kelly
 MAX_SINGLE_BET_PCT = 0.05  # 5% of bankroll
 MAX_DAILY_LOSS_PCT = 0.20  # 20% of bankroll
+MAX_TOTAL_LOSS = 75.0  # Hard stop: pause if total losses exceed $75
 
 
 def _get_risk_state() -> dict:
@@ -106,6 +107,13 @@ def calculate_position_size(prediction: dict) -> dict:
         return {"action": "skip", "reason": "Daily loss limit reached"}
 
     bankroll = state["bankroll"]
+
+    # Hard stop: if bankroll dropped $75+ from starting, shut it down
+    starting_bankroll = 117.63
+    if starting_bankroll - bankroll >= MAX_TOTAL_LOSS:
+        _update_risk_state(trading_paused=1, pause_reason=f"Hard stop: lost ${starting_bankroll - bankroll:.2f} (limit: ${MAX_TOTAL_LOSS})")
+        logger.error(f"HARD STOP: Total loss ${starting_bankroll - bankroll:.2f} exceeds ${MAX_TOTAL_LOSS} limit")
+        return {"action": "skip", "reason": f"Hard stop: total loss exceeds ${MAX_TOTAL_LOSS}"}
     our_prob = prediction["our_probability"]
     market_prob = prediction["market_probability"]
     side = prediction["side"]

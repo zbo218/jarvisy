@@ -8,6 +8,7 @@ from typing import Optional
 from prophet.data.weather import get_weather_data, coords_for_city
 from prophet.data.geo import get_geo_data
 from prophet.data.political import get_political_data
+from prophet.data.sports import get_sports_data, get_metaculus_forecasts, get_draftkings_odds
 from prophet.data.news import get_news_data
 from prophet.data.markets import get_economic_data
 
@@ -26,11 +27,14 @@ async def research_market(market: dict) -> dict:
 
     logger.info(f"Researching [{category}] {title}")
 
-    # Always get news for every market
+    # Always get news + Metaculus for every market
     news_task = get_news_data(title)
+    metaculus_task = get_metaculus_forecasts(title)
 
     # Category-specific data
-    if category == "weather":
+    if category == "sports":
+        specific_task = _research_sports(title)
+    elif category == "weather":
         specific_task = _research_weather(title)
     elif category == "geopolitical":
         specific_task = _research_geopolitical(title)
@@ -41,9 +45,10 @@ async def research_market(market: dict) -> dict:
     else:
         specific_task = _research_general(title)
 
-    news_data, specific_data = await asyncio.gather(
+    news_data, specific_data, metaculus_data = await asyncio.gather(
         news_task,
         specific_task,
+        metaculus_task,
         return_exceptions=True,
     )
 
@@ -58,22 +63,25 @@ async def research_market(market: dict) -> dict:
             "close_time": market.get("close_time", ""),
         },
         "news": news_data if isinstance(news_data, dict) else None,
+        "metaculus": metaculus_data if isinstance(metaculus_data, dict) else None,
         "category_data": specific_data if isinstance(specific_data, dict) else None,
         "data_sources_used": [],
     }
 
     # Track which sources returned data
-    if isinstance(news_data, dict):
-        for key, val in news_data.items():
-            if val is not None:
-                dossier["data_sources_used"].append(key)
-    if isinstance(specific_data, dict):
-        for key, val in specific_data.items():
-            if val is not None:
-                dossier["data_sources_used"].append(key)
+    for source_dict in [news_data, specific_data, metaculus_data]:
+        if isinstance(source_dict, dict):
+            for key, val in source_dict.items():
+                if val is not None:
+                    dossier["data_sources_used"].append(key)
 
     logger.info(f"Research complete for {ticker}: {len(dossier['data_sources_used'])} sources")
     return dossier
+
+
+async def _research_sports(title: str) -> dict:
+    """Pull sports data: ESPN scores, injuries, standings, odds."""
+    return await get_sports_data(title)
 
 
 async def _research_weather(title: str) -> dict:

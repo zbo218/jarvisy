@@ -16,7 +16,7 @@ from prophet.db import execute, execute_insert
 logger = logging.getLogger("prophet.predictor")
 
 LESSONS_PATH = Path(__file__).parent.parent / "lessons.json"
-MIN_EDGE = 0.08  # 8% minimum edge to proceed
+MIN_EDGE = 0.05  # 5% minimum edge to proceed
 
 # XGBoost model path
 MODEL_PATH = Path(__file__).parent.parent / "model.pkl"
